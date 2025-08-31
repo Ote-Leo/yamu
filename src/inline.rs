@@ -6,6 +6,7 @@ pub enum ContentKind<'src> {
     Code,
     Text,
     RawInline { format: &'src [u8] },
+    Symbol,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

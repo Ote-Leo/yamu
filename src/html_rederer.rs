@@ -25,7 +25,7 @@ impl<'src> Inline<'src> {
                 match &kind {
                     AutoLink { is_email } => return open_anchor(*is_email, content, output),
                     Code => b"<code>",
-                    Text | RawInline { .. } => return Ok(()),
+                    Symbol | Text | RawInline { .. } => return Ok(()),
                 }
             }
             Container { ref kind, .. } => {
@@ -63,7 +63,7 @@ impl<'src> Inline<'src> {
                 match &kind {
                     AutoLink { .. } => b"</a>",
                     Code => b"</code>",
-                    Text | RawInline { .. } => return Ok(()),
+                    Symbol | Text | RawInline { .. } => return Ok(()),
                 }
             }
             Container { ref kind, .. } => {
@@ -97,10 +97,23 @@ enum ChildKind<'src, 'cont> {
     Close(&'cont Inline<'src>),
 }
 
-#[derive(Debug, Clone)]
-pub struct HtmlRenderer;
+pub trait SymbolResolver {
+    fn resolve(&self, symbol: &[u8], output: &mut dyn io::Write) -> io::Result<()>;
 
-fn escape_byte<W: io::Write>(byte: u8, output: &mut W) -> io::Result<()> {
+    fn unknown(&self, symbol: &[u8], output: &mut dyn io::Write) -> io::Result<()> {
+        output.write_all(b":")?;
+        write_raw_text(symbol, output)?;
+        output.write_all(b":")?;
+        Ok(())
+    }
+}
+
+#[derive(Default)]
+pub struct HtmlRenderer {
+    symbol_resolver: Option<Box<dyn SymbolResolver>>,
+}
+
+fn escape_byte(byte: u8, output: &mut dyn io::Write) -> io::Result<()> {
     let bytes: &[u8] = match byte {
         b'<' => b"&lt;",
         b'>' => b"&gt;",
@@ -111,7 +124,7 @@ fn escape_byte<W: io::Write>(byte: u8, output: &mut W) -> io::Result<()> {
     output.write_all(bytes)
 }
 
-fn write_raw_text<W: io::Write>(content: &[u8], output: &mut W) -> io::Result<()> {
+fn write_raw_text(content: &[u8], output: &mut dyn io::Write) -> io::Result<()> {
     let mut i = 0;
     for (j, &byte) in content.iter().enumerate() {
         match byte {
@@ -169,6 +182,18 @@ impl Renderer for HtmlRenderer {
                         }
                         output.write_all(content)?;
                     }
+                    Content {
+                        content,
+                        kind: ContentKind::Symbol,
+                    } => {
+                        if let Some(ref resolver) = self.symbol_resolver {
+                            resolver.resolve(content, output)?;
+                        } else {
+                            output.write_all(b":")?;
+                            write_raw_text(content, output)?;
+                            output.write_all(b":")?;
+                        }
+                    }
                     Content { content, .. } => {
                         node.open_tag(output)?;
                         write_raw_text(content, output)?;
@@ -185,7 +210,7 @@ impl Renderer for HtmlRenderer {
 }
 
 pub fn render_rich_text<W: io::Write>(rich_text: &[Inline<'_>], output: &mut W) -> io::Result<()> {
-    let renderer = HtmlRenderer;
+    let renderer = HtmlRenderer::default();
     for node in rich_text.iter() {
         renderer.render(node, output)?;
     }
