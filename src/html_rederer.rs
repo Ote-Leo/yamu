@@ -1,6 +1,9 @@
 use std::io;
 
-use crate::{ContentKind, Inline, InlineKind, Renderer, SymbolKind};
+use crate::{
+    Renderer,
+    inline::{ContainerKind, ContentContainerKind, ContentKind, Inline, InlineKind, SymbolKind},
+};
 
 fn open_anchor<W: io::Write>(is_email: bool, destination: &[u8], output: &mut W) -> io::Result<()> {
     output.write_all(b"<a href=\"")?;
@@ -18,7 +21,7 @@ impl<'src> Inline<'src> {
         use InlineKind::*;
         let bytes: &[u8] = match self.kind {
             Content { content, ref kind } => {
-                use crate::ContentKind::*;
+                use ContentKind::*;
                 match &kind {
                     AutoLink { is_email } => return open_anchor(*is_email, content, output),
                     Code => b"<code>",
@@ -26,7 +29,7 @@ impl<'src> Inline<'src> {
                 }
             }
             Container { ref kind, .. } => {
-                use crate::ContainerKind::*;
+                use ContainerKind::*;
                 match kind {
                     Delete => b"<del>",
                     Empahsis => b"<em>",
@@ -40,7 +43,7 @@ impl<'src> Inline<'src> {
             ContentContainer {
                 content, ref kind, ..
             } => {
-                use crate::ContentContainerKind::*;
+                use ContentContainerKind::*;
                 match &kind {
                     InlineLink { is_email } => return open_anchor(*is_email, content, output),
                 }
@@ -56,7 +59,7 @@ impl<'src> Inline<'src> {
         use InlineKind::*;
         let bytes: &[u8] = match self.kind {
             Content { ref kind, .. } => {
-                use crate::ContentKind::*;
+                use ContentKind::*;
                 match &kind {
                     AutoLink { .. } => b"</a>",
                     Code => b"</code>",
@@ -64,7 +67,7 @@ impl<'src> Inline<'src> {
                 }
             }
             Container { ref kind, .. } => {
-                use crate::ContainerKind::*;
+                use ContainerKind::*;
                 match kind {
                     Delete => b"</del>",
                     Empahsis => b"</em>",
@@ -76,7 +79,7 @@ impl<'src> Inline<'src> {
                 }
             }
             ContentContainer { ref kind, .. } => {
-                use crate::ContentContainerKind::*;
+                use ContentContainerKind::*;
                 match &kind {
                     InlineLink { .. } => b"</a>",
                 }
