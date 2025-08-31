@@ -2,6 +2,7 @@ use std::io;
 
 pub mod html_rederer;
 pub mod inline;
+pub mod lexer;
 
 pub type NodeId = u32;
 
