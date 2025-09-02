@@ -152,6 +152,7 @@ fn write_symbol<W: io::Write>(symbol: &SymbolKind, output: &mut W) -> io::Result
         EnDash => b"&ndash;",
         HardBreak => b"<br/>",
         NonBreakingSpace => b"&nbsp;",
+        SoftBreak => b"\n",
     };
 
     output.write_all(bytes)

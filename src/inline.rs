@@ -37,6 +37,7 @@ pub enum SymbolKind {
     EmDash,
     EnDash,
     HardBreak,
+    SoftBreak,
     NonBreakingSpace,
 }
 
@@ -113,6 +114,10 @@ impl Inline<'static> {
 
     const fn hardbreak() -> Self {
         Inline::symbol_node(SymbolKind::HardBreak)
+    }
+
+    const fn softbreak() -> Self {
+        Inline::symbol_node(SymbolKind::SoftBreak)
     }
 }
 
@@ -274,7 +279,7 @@ impl<'src> Parser<'src> {
                 Text => todo!(),
                 Escape => todo!(),
                 Nbsp => self.push_node(Inline::non_breaking_space(), &mut content),
-                NewLine => todo!(),
+                NewLine => self.push_node(Inline::softbreak(), &mut content),
                 HardBreak => self.push_node(Inline::hardbreak(), &mut content),
                 Open(delimiter) => todo!(),
                 Close(delimiter) => todo!(),
