@@ -66,6 +66,56 @@ pub struct Inline<'src> {
     pub kind: InlineKind<'src>,
 }
 
+impl<'src> Inline<'src> {
+    fn content_node(content: &'src [u8], kind: ContentKind<'src>) -> Self {
+        Self {
+            meta: None,
+            kind: InlineKind::Content { content, kind },
+        }
+    }
+
+    fn text<B: AsRef<[u8]> + ?Sized>(content: &'src B) -> Self {
+        Inline::content_node(content.as_ref(), ContentKind::Text)
+    }
+
+    fn symbol<B: AsRef<[u8]> + ?Sized>(content: &'src B) -> Self {
+        Inline::content_node(content.as_ref(), ContentKind::Symbol)
+    }
+
+    fn auto_link<B: AsRef<[u8]> + ?Sized>(content: &'src B, is_email: bool) -> Self {
+        Inline::content_node(content.as_ref(), ContentKind::AutoLink { is_email })
+    }
+}
+
+impl Inline<'static> {
+    const fn symbol_node(kind: SymbolKind) -> Self {
+        Self {
+            meta: None,
+            kind: InlineKind::Symbol { kind },
+        }
+    }
+
+    const fn ellipsis() -> Self {
+        Inline::symbol_node(SymbolKind::Ellipsis)
+    }
+
+    const fn em_dash() -> Self {
+        Inline::symbol_node(SymbolKind::EmDash)
+    }
+
+    const fn en_dash() -> Self {
+        Inline::symbol_node(SymbolKind::EnDash)
+    }
+
+    const fn non_breaking_space() -> Self {
+        Inline::symbol_node(SymbolKind::NonBreakingSpace)
+    }
+
+    const fn hardbreak() -> Self {
+        Inline::symbol_node(SymbolKind::HardBreak)
+    }
+}
+
 enum ControlFlow {
     /// At least one node have been parsed, continue parsing the line.
     Continue,
@@ -96,8 +146,6 @@ impl<'src> Parser<'src> {
     }
 
     fn try_autolink(&mut self, nodes: &mut Vec<Inline<'src>>) -> Option<ControlFlow> {
-        use self::{ContentKind::AutoLink, InlineKind::Content};
-
         let mut length = 0;
         let mut terminated = false;
         let mut is_email = false;
@@ -129,19 +177,11 @@ impl<'src> Parser<'src> {
         self.lexer.skip_bytes(length + 1);
 
         let content = &remaining[..length];
-        let node = Inline {
-            meta: None,
-            kind: Content {
-                content,
-                kind: AutoLink { is_email },
-            },
-        };
+        let node = Inline::auto_link(content, is_email);
         self.push_node(node, nodes)
     }
 
     fn try_symbol(&mut self, nodes: &mut Vec<Inline<'src>>) -> Option<ControlFlow> {
-        use self::{ContentKind::Symbol, InlineKind::Content};
-
         let mut terminated = false;
         let mut length = 0;
 
@@ -163,27 +203,66 @@ impl<'src> Parser<'src> {
         self.lexer.skip_bytes(length + 1);
 
         let content = &remaining[..length];
-        let node = Inline {
-            meta: None,
-            kind: Content {
-                content,
-                kind: Symbol,
-            },
-        };
+        let node = Inline::symbol(content);
         self.push_node(node, nodes)
     }
 
     /// Just interpret the current token as [`Text`][ContentKind::Text]
     fn push_text(&mut self, token: &Token<'src>, nodes: &mut Vec<Inline<'src>>) -> ControlFlow {
-        let node = Inline {
-            meta: None,
-            kind: InlineKind::Content {
-                content: token.content,
-                kind: ContentKind::Text,
-            },
+        let node = Inline::text(token.content);
+        self.push_node(node, nodes).unwrap()
+    }
+
+    fn push_ellipses(&self, dots: &'src [u8], nodes: &mut Vec<Inline<'src>>) -> ControlFlow {
+        const ELLIPSIS_WIDTH: usize = 3;
+
+        let mut start = 0;
+        while dots[start..].len() > ELLIPSIS_WIDTH {
+            nodes.push(Inline::ellipsis());
+            start += ELLIPSIS_WIDTH;
+        }
+
+        let content = &dots[start..];
+        if content.len() == ELLIPSIS_WIDTH {
+            nodes.push(Inline::ellipsis());
+        } else {
+            let node = Inline::text(content);
+            nodes.push(node);
+        }
+        ControlFlow::Continue
+    }
+
+    fn push_dashes(&self, dashes: &'src [u8], nodes: &mut Vec<Inline<'src>>) -> ControlFlow {
+        const EM_DASH_WIDTH: usize = 3;
+        const EN_DASH_WIDTH: usize = 2;
+
+        let length = dashes.len();
+
+        let (m, n) = if length % EN_DASH_WIDTH == 0 {
+            (0, length / EN_DASH_WIDTH)
+        } else {
+            let n = {
+                let mut n = 0;
+
+                loop {
+                    if (length - EN_DASH_WIDTH * n) % EM_DASH_WIDTH == 0 {
+                        break n;
+                    }
+                    n += 1;
+                }
+            };
+
+            ((length - EN_DASH_WIDTH * n) / EM_DASH_WIDTH, n)
         };
 
-        self.push_node(node, nodes).unwrap()
+        for _ in 0..m {
+            nodes.push(Inline::em_dash());
+        }
+
+        for _ in 0..n {
+            nodes.push(Inline::en_dash());
+        }
+        ControlFlow::Continue
     }
 
     pub fn parse(&mut self) -> RichText<'src> {
@@ -194,33 +273,17 @@ impl<'src> Parser<'src> {
             let control_flow = match &token.kind {
                 Text => todo!(),
                 Escape => todo!(),
-                Nbsp => self.push_node(
-                    Inline {
-                        meta: None,
-                        kind: InlineKind::Symbol {
-                            kind: SymbolKind::NonBreakingSpace,
-                        },
-                    },
-                    &mut content,
-                ),
+                Nbsp => self.push_node(Inline::non_breaking_space(), &mut content),
                 NewLine => todo!(),
-                HardBreak => self.push_node(
-                    Inline {
-                        meta: None,
-                        kind: InlineKind::Symbol {
-                            kind: SymbolKind::HardBreak,
-                        },
-                    },
-                    &mut content,
-                ),
+                HardBreak => self.push_node(Inline::hardbreak(), &mut content),
                 Open(delimiter) => todo!(),
                 Close(delimiter) => todo!(),
                 Sequence(sequence_symbol) => {
                     use SequenceSymbol::*;
                     match sequence_symbol {
                         Backtick => todo!(),
-                        Hyphen => todo!(),
-                        Period => todo!(),
+                        Hyphen => Some(self.push_dashes(token.content, &mut content)),
+                        Period => Some(self.push_ellipses(token.content, &mut content)),
                     }
                 }
                 Symbol(special_symbol) => {
