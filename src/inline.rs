@@ -1,4 +1,4 @@
-use crate::lexer::{Lexer, SequenceSymbol, SpecialSymbol, Token, TokenKind};
+use crate::lexer::{Delimiter, Lexer, SequenceSymbol, SpecialSymbol, Token, TokenKind};
 
 pub type RichText<'src> = Vec<Inline<'src>>;
 
@@ -118,6 +118,22 @@ impl Inline<'static> {
 
     const fn softbreak() -> Self {
         Inline::symbol_node(SymbolKind::SoftBreak)
+    }
+
+    const fn left_double_quote() -> Self {
+        Inline::symbol_node(SymbolKind::LeftDoubleQuote)
+    }
+
+    const fn right_double_quote() -> Self {
+        Inline::symbol_node(SymbolKind::RightDoubleQuote)
+    }
+
+    const fn left_single_quote() -> Self {
+        Inline::symbol_node(SymbolKind::LeftSingleQuote)
+    }
+
+    const fn right_single_quote() -> Self {
+        Inline::symbol_node(SymbolKind::RightSingleQuote)
     }
 }
 
@@ -275,14 +291,55 @@ impl<'src> Parser<'src> {
 
         while let Some(token) = self.lexer.next() {
             use TokenKind::*;
+
             let control_flow = match &token.kind {
-                Text => todo!(),
-                Escape => todo!(),
+                Text => Some(self.push_text(&token, &mut content)),
+                Escape => Some(ControlFlow::Continue),
                 Nbsp => self.push_node(Inline::non_breaking_space(), &mut content),
                 NewLine => self.push_node(Inline::softbreak(), &mut content),
                 HardBreak => self.push_node(Inline::hardbreak(), &mut content),
-                Open(delimiter) => todo!(),
-                Close(delimiter) => todo!(),
+                Open(delimiter) => {
+                    use Delimiter::*;
+                    match delimiter {
+                        Brace => todo!(),
+                        BraceAsterisk => todo!(),
+                        BraceCaret => todo!(),
+                        BraceEqual => todo!(),
+                        BraceHyphen => todo!(),
+                        BracePlus => todo!(),
+                        BraceDoubleQuote => {
+                            self.push_node(Inline::left_double_quote(), &mut content)
+                        }
+                        BraceSingleQuote => {
+                            self.push_node(Inline::left_single_quote(), &mut content)
+                        }
+                        BraceTilde => todo!(),
+                        BraceUnderscore => todo!(),
+                        Bracket => todo!(),
+                        Parenthesis => todo!(),
+                    }
+                }
+                Close(delimiter) => {
+                    use Delimiter::*;
+                    match delimiter {
+                        Brace => todo!(),
+                        BraceAsterisk => todo!(),
+                        BraceCaret => todo!(),
+                        BraceEqual => todo!(),
+                        BraceHyphen => todo!(),
+                        BracePlus => todo!(),
+                        BraceDoubleQuote => {
+                            self.push_node(Inline::right_double_quote(), &mut content)
+                        }
+                        BraceSingleQuote => {
+                            self.push_node(Inline::right_single_quote(), &mut content)
+                        }
+                        BraceTilde => todo!(),
+                        BraceUnderscore => todo!(),
+                        Bracket => todo!(),
+                        Parenthesis => todo!(),
+                    }
+                }
                 Sequence(sequence_symbol) => {
                     use SequenceSymbol::*;
                     match sequence_symbol {
@@ -300,7 +357,7 @@ impl<'src> Parser<'src> {
                         BracketCaret => todo!(),
                         BracketExclaim => todo!(),
                         LessThan => self.try_autolink(&mut content),
-                        Pipe => todo!(),
+                        Pipe => Some(self.push_text(&token, &mut content)),
                         DoubleQuote => todo!(),
                         SingleQuote => todo!(),
                         Tilde => todo!(),
