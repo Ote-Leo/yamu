@@ -50,9 +50,15 @@ pub enum TokenKind {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Token {
-    length: usize,
-    kind: TokenKind,
+pub struct Token<'src> {
+    pub content: &'src [u8],
+    pub kind: TokenKind,
+}
+
+impl Token<'_> {
+    pub fn len(&self) -> usize {
+        self.content.len()
+    }
 }
 
 fn is_special_byte(byte: &u8) -> bool {
@@ -78,11 +84,32 @@ fn is_special_byte(byte: &u8) -> bool {
     }
 }
 
+/// Constructs a new slice by concatenating two **adjacent slices**, without allocating extra
+/// memory.
+fn concat_adjacent<'a>(left: &'a [u8], right: &'a [u8]) -> &'a [u8] {
+    // Safety:
+    // - `left` and `right` must come from the same original slice.
+    // - `right` must start immediately after `left`.
+    unsafe {
+        let start = left.as_ptr();
+        let right_start = right.as_ptr();
+        assert_eq!(
+            right_start,
+            start.add(left.len()),
+            "Slices are not adjancent"
+        );
+
+        let end = right_start.add(right.len());
+        let length = end.offset_from(start) as usize;
+        std::slice::from_raw_parts(start, length)
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Lexer<'src> {
     source: &'src [u8],
     cursor: usize,
-    next: Option<Token>,
+    next: Option<Token<'src>>,
 
     escape: bool,
     pub verbatim: bool,
@@ -98,6 +125,21 @@ impl<'src> Lexer<'src> {
             escape: false,
             verbatim: false,
         }
+    }
+
+    pub fn remaining(&self) -> &'src [u8] {
+        &self.source[self.cursor..]
+    }
+
+    /// Resets the lexer's state so that it would be save to modify the [`cursor`][Self::cursor]'s
+    /// value.
+    fn reset_cursor_state(&mut self) {
+        self.next.take();
+    }
+
+    pub fn skip_bytes(&mut self, count: usize) {
+        self.reset_cursor_state();
+        self.cursor += count;
     }
 
     fn take_text(&mut self) -> TokenKind {
@@ -262,7 +304,7 @@ impl<'src> Lexer<'src> {
         Some(kind)
     }
 
-    fn token(&mut self) -> Option<Token> {
+    fn token(&mut self) -> Option<Token<'src>> {
         let start = self.cursor;
 
         let kind = if self.escape {
@@ -273,25 +315,27 @@ impl<'src> Lexer<'src> {
         let kind = kind?;
 
         debug_assert!(self.cursor > start);
-        let token = Token {
-            kind,
-            length: self.cursor - start,
-        };
+        let content = &self.source[start..self.cursor];
+        let token = Token { kind, content };
         Some(token)
     }
 
-    fn next_token(&mut self) -> Option<Token> {
+    fn next_token(&mut self) -> Option<Token<'src>> {
         use TokenKind::Text;
         let mut current = self.token();
 
-        if let Some(Token { length, kind: Text }) = &mut current {
+        if let Some(Token {
+            content,
+            kind: Text,
+        }) = &mut current
+        {
             self.next = self.token();
             while let Some(Token {
-                length: extra,
+                content: right,
                 kind: Text,
             }) = self.next
             {
-                *length += extra;
+                *content = concat_adjacent(content, right);
                 self.next = self.token();
             }
         }
@@ -301,7 +345,7 @@ impl<'src> Lexer<'src> {
 }
 
 impl<'src> Iterator for Lexer<'src> {
-    type Item = Token;
+    type Item = Token<'src>;
 
     fn next(&mut self) -> Option<Self::Item> {
         match self.next.take() {
@@ -324,9 +368,12 @@ mod tests {
         };
     }
 
-    impl TokenKind {
-        fn l(self, length: usize) -> super::Token {
-            Token { kind: self, length }
+    impl<'src> TokenKind {
+        fn l(self, content: &'src str) -> super::Token<'src> {
+            Token {
+                kind: self,
+                content: content.as_bytes(),
+            }
         }
     }
 
@@ -337,90 +384,100 @@ mod tests {
 
     #[test]
     fn basic() {
-        test_lex!("abc", Text.l(3));
+        test_lex!("abc", Text.l("abc"));
         test_lex!(
             "para w/ some _emphasis_ and *strong*.",
-            Text.l(13),
-            Symbol(Underscore).l(1),
-            Text.l(8),
-            Symbol(Underscore).l(1),
-            Text.l(5),
-            Symbol(Asterisk).l(1),
-            Text.l(6),
-            Symbol(Asterisk).l(1),
-            Sequence(Period).l(1),
+            Text.l("para w/ some "),
+            Symbol(Underscore).l("_"),
+            Text.l("emphasis"),
+            Symbol(Underscore).l("_"),
+            Text.l(" and "),
+            Symbol(Asterisk).l("*"),
+            Text.l("strong"),
+            Symbol(Asterisk).l("*"),
+            Sequence(Period).l("."),
         );
     }
 
     #[test]
     fn escape() {
-        test_lex!(r#"\a"#, Text.l(2));
-        test_lex!(r#"\\a"#, Escape.l(1), Text.l(2));
-        test_lex!(r#"\."#, Escape.l(1), Text.l(1));
-        test_lex!(r#"\ "#, Escape.l(1), Nbsp.l(1));
-        test_lex!(r#"\{-"#, Escape.l(1), Text.l(2));
+        test_lex!(r#"\a"#, Text.l(r#"\a"#));
+        test_lex!(r#"\\a"#, Escape.l(r#"\"#), Text.l(r#"\a"#));
+        test_lex!(r#"\."#, Escape.l(r#"\"#), Text.l("."));
+        test_lex!(r#"\ "#, Escape.l(r#"\"#), Nbsp.l(" "));
+        test_lex!(r#"\{-"#, Escape.l(r#"\"#), Text.l("{-"));
     }
 
     #[test]
     fn hardbreaks_only_exist_after_an_escape() {
-        test_lex!("\\\n", Escape.l(1), HardBreak.l(1));
-        test_lex!("\\\r", Escape.l(1), HardBreak.l(1));
-        test_lex!("\\\r\n", Escape.l(1), HardBreak.l(2));
+        test_lex!("\\\n", Escape.l(r#"\"#), HardBreak.l("\n"));
+        test_lex!("\\\r", Escape.l(r#"\"#), HardBreak.l("\r"));
+        test_lex!("\\\r\n", Escape.l(r#"\"#), HardBreak.l("\r\n"));
     }
 
     #[test]
     fn hardbreaks() {
-        test_lex!("a\\\n", Text.l(1), Escape.l(1), HardBreak.l(1));
-        test_lex!("a\\   \n", Text.l(1), Escape.l(1), HardBreak.l(4));
-        test_lex!("a\\\t \t \n", Text.l(1), Escape.l(1), HardBreak.l(5));
+        test_lex!("a\\\n", Text.l("a"), Escape.l("\\"), HardBreak.l("\n"));
+        test_lex!(
+            "a\\   \n",
+            Text.l("a"),
+            Escape.l("\\"),
+            HardBreak.l("   \n")
+        );
+        test_lex!(
+            "a\\\t \t \n",
+            Text.l("a"),
+            Escape.l("\\"),
+            HardBreak.l("\t \t \n")
+        );
         test_lex!(
             "a\\\t \t \nb",
-            Text.l(1),
-            Escape.l(1),
-            HardBreak.l(5),
-            Text.l(1)
+            Text.l("a"),
+            Escape.l("\\"),
+            HardBreak.l("\t \t \n"),
+            Text.l("b")
         );
     }
 
     #[test]
     fn delimiters() {
-        test_lex!("{-", Open(BraceHyphen).l(2));
-        test_lex!("-}", Close(BraceHyphen).l(2));
-        test_lex!("{++}", Open(BracePlus).l(2), Close(BracePlus).l(2));
+        test_lex!("{-", Open(BraceHyphen).l("{-"));
+        test_lex!("-}", Close(BraceHyphen).l("-}"));
+        test_lex!("{++}", Open(BracePlus).l("{+"), Close(BracePlus).l("+}"));
     }
 
     #[test]
     fn special_symbols() {
         test_lex!(
             r#"'*^[!<|"~_"#,
-            Symbol(SingleQuote).l(1),
-            Symbol(Asterisk).l(1),
-            Symbol(Caret).l(1),
-            Symbol(BracketExclaim).l(2),
-            Symbol(LessThan).l(1),
-            Symbol(Pipe).l(1),
-            Symbol(DoubleQuote).l(1),
-            Symbol(Tilde).l(1),
-            Symbol(Underscore).l(1),
+            Symbol(SingleQuote).l("'"),
+            Symbol(Asterisk).l("*"),
+            Symbol(Caret).l("^"),
+            Symbol(BracketExclaim).l("[!"),
+            Symbol(LessThan).l("<"),
+            Symbol(Pipe).l("|"),
+            Symbol(DoubleQuote).l("\""),
+            Symbol(Tilde).l("~"),
+            Symbol(Underscore).l("_"),
         );
         test_lex!(
             "''''",
-            Symbol(SingleQuote).l(1),
-            Symbol(SingleQuote).l(1),
-            Symbol(SingleQuote).l(1),
-            Symbol(SingleQuote).l(1),
+            Symbol(SingleQuote).l("'"),
+            Symbol(SingleQuote).l("'"),
+            Symbol(SingleQuote).l("'"),
+            Symbol(SingleQuote).l("'"),
         );
     }
 
     #[test]
     fn sequences() {
-        test_lex!("`", Sequence(Backtick).l(1));
-        test_lex!("```", Sequence(Backtick).l(3));
+        test_lex!("`", Sequence(Backtick).l("`"));
+        test_lex!("```", Sequence(Backtick).l("```"));
         test_lex!(
             "`-.",
-            Sequence(Backtick).l(1),
-            Text.l(1),
-            Sequence(Period).l(1),
+            Sequence(Backtick).l("`"),
+            Text.l("-"),
+            Sequence(Period).l("."),
         );
     }
 }
